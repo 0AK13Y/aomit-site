@@ -1,153 +1,214 @@
 #!/usr/bin/env python3
-"""Build the AOMIT static site from content/*.md into dist/ (Cloudflare Pages ready)."""
-import html, pathlib, re, shutil, sys, datetime
+"""Build the AOMIT static site from content/*.md into dist/ (Cloudflare static assets)."""
+import html, pathlib, re, shutil, sys, datetime, math
 import markdown
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-SRC, DIST = ROOT / "content", ROOT / "dist"
+SRC, DIST, ASSETS = ROOT / "content", ROOT / "dist", pathlib.Path(__file__).parent / "assets"
 SITE = "https://www.aomit.tech"
 NAV = [("Home", "/home"), ("Blogs", "/blogs"), ("Guides", "/guides"), ("IT Consulting", "/it-consulting"), ("Bio", "/bio")]
 PODCAST = ("Insights into Advanced Wireless Network Planning", "https://www.buzzsprout.com/2127872/episodes/15829564")
+TOPICS = {  # slug -> topic (drives colour, filter chips)
+    "migration-to-6ghz": "Wireless", "navigating-the-landscape-of-licensing": "Strategy",
+    "enterprise-wireless-security-concerns": "Security", "Evolving-into-a-Proactive-NOC": "Operations",
+    "the-art-of-wireless-design": "Wireless", "wifi-6e-advancement": "Wireless", "wifi-for-beginners": "Wireless",
+    "wireless-location-services": "Wireless", "networking-as-a-career": "Career",
+    "enterprise-rf-settings": "Wireless", "fortigate-ssl-vpn-configuration": "Security",
+    "fortigate-saml-ssl-vpn-setup": "Security", "palo-alto-software-upgrade-stand-alone": "Security",
+    "palo-alto-software-upgrade-ha": "Security",
+}
+e = html.escape
 
 def load(path):
-    text = path.read_text()
-    m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
+    m = re.match(r"^---\n(.*?)\n---\n(.*)$", path.read_text(), re.S)
     meta = {}
     for line in m.group(1).splitlines():
-        k, _, v = line.partition(":")
-        meta[k.strip()] = v.strip()
+        k, _, v = line.partition(":"); meta[k.strip()] = v.strip()
     meta["order"] = int(meta.get("order", 99))
     meta["slug"] = meta.get("slug_alias") or path.stem
     meta["body"] = m.group(2)
+    meta["topic"] = TOPICS.get(meta["slug"], "Strategy")
+    words = len(re.findall(r"\w+", meta["body"]))
+    meta["mins"] = max(1, math.ceil(words / 230))
     return meta
 
-def md(text):
-    return markdown.markdown(text, extensions=["tables", "fenced_code", "toc", "sane_lists"])
+def render(text):
+    md = markdown.Markdown(extensions=["tables", "fenced_code", "toc", "sane_lists"])
+    out = md.convert(text)
+    return out, [(t["id"], t["name"]) for t in md.toc_tokens]
 
-CSS = """
-:root{--bg:#f6f6f4;--card:#fff;--ink:#16181d;--muted:#5b616e;--line:#e3e3df;--accent:#e8453c;--accent2:#f2a33a;--code:#0f1115;--codeink:#e6e6e6;--max:760px}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--ink:#ececec;--muted:#a3a9b6;--line:#2a2e38;--code:#0a0c10}}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-a{color:var(--accent)}a:hover{text-decoration:none}
-.skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:var(--card);padding:6px 10px;z-index:9}
-header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-.bar{max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:16px;padding:10px 16px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)}
-.brand b{font:800 22px/1 "Oswald","Arial Narrow",system-ui,sans-serif;letter-spacing:.04em}
-.brand small{display:block;font-size:10px;letter-spacing:.18em;color:var(--muted)}
-nav.main{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap}
-nav.main a{color:var(--ink);text-decoration:none;padding:6px 10px;border-radius:6px;font-size:15px}
-nav.main a[aria-current]{background:var(--ink);color:var(--bg)}
-.hero{background:linear-gradient(135deg,#1b1e26,#2b2f3a);color:#fff;text-align:center;padding:72px 16px 64px}
-.hero h1{font:700 clamp(36px,7vw,64px)/1.05 "Oswald","Arial Narrow",system-ui,sans-serif;text-transform:uppercase;margin:0}
-.hero .rule{width:min(560px,80%);height:8px;background:var(--accent);margin:18px auto}
-.hero p{font:500 clamp(18px,3vw,26px)/1.2 "Oswald","Arial Narrow",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;margin:0;opacity:.9}
-main{max-width:1100px;margin:0 auto;padding:32px 16px 56px}
-.page-head{max-width:var(--max);margin:0 auto 8px}
-.page-head h1{font:700 clamp(30px,5vw,44px)/1.1 "Oswald","Arial Narrow",system-ui,sans-serif;margin:0 0 6px}
-.page-head p{color:var(--muted);margin:0}
-.kicker{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:700}
-article.prose{max-width:var(--max);margin:24px auto 0}
-.prose h2{font:600 26px/1.25 "Oswald","Arial Narrow",system-ui,sans-serif;margin:2em 0 .5em}
-.prose h3{font-size:19px;margin:1.6em 0 .4em}
-.prose img{max-width:100%;height:auto;border-radius:8px}
-.prose blockquote{margin:1.4em 0;padding:12px 16px;border-left:4px solid var(--accent2);background:var(--card);border-radius:0 8px 8px 0}
-.prose blockquote p{margin:.3em 0}
-.prose pre{background:var(--code);color:var(--codeink);padding:14px 16px;border-radius:8px;overflow-x:auto;font-size:14px;line-height:1.5}
-.prose code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}
-.prose :not(pre)>code{background:var(--card);border:1px solid var(--line);padding:1px 5px;border-radius:4px}
-.prose table{width:100%;border-collapse:collapse;display:block;overflow-x:auto;font-size:15px}
-.prose th,.prose td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
-.prose th{background:var(--card)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px;margin-top:24px}
-.card{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;text-decoration:none;color:var(--ink);transition:transform .15s,border-color .15s}
-.card:hover{transform:translateY(-2px);border-color:var(--accent)}
-.card h3{font:600 21px/1.25 "Oswald","Arial Narrow",system-ui,sans-serif;margin:6px 0 8px}
-.card p{color:var(--muted);margin:0;font-size:15px}
-.card .more{margin-top:auto;padding-top:14px;color:var(--accent);font-weight:600;font-size:14px}
-h2.section{font:700 28px/1.2 "Oswald","Arial Narrow",system-ui,sans-serif;text-transform:uppercase;margin:40px 0 0}
-.cta{display:inline-block;background:var(--accent);color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600}
-footer.site{border-top:1px solid var(--line);padding:28px 16px;text-align:center;color:var(--muted);font-size:14px}
-footer.site .tag{font:700 16px/1 "Oswald","Arial Narrow",system-ui,sans-serif;letter-spacing:.2em;color:var(--ink);margin:10px 0}
-footer.site a{margin:0 8px}
-.back{display:inline-block;margin-top:40px}
-@media (max-width:640px){body{font-size:16px}.bar{gap:8px}nav.main{margin-left:0;width:100%}}
-"""
+LOGO = """<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff453a"/><stop offset=".5" stop-color="#ff9f0a"/><stop offset="1" stop-color="#bf5af2"/></linearGradient></defs><circle cx="32" cy="32" r="30" fill="url(#lg)"/><path d="M14 34 50 16 38 50 31 37Z" fill="#fff"/></svg>"""
+ARROW = '<span class="go" aria-hidden="true">→</span>'
 
-LOGO = """<svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#e5306f"/><stop offset="1" stop-color="#f2a33a"/></linearGradient></defs><circle cx="32" cy="32" r="30" fill="url(#g)"/><path d="M14 34 50 16 38 50 31 37Z" fill="#fff"/><path d="M31 37 50 16" stroke="#e5306f" stroke-width="2"/></svg>"""
-
-def page(title, desc, path, body, hero=None):
-    navh = "".join(f'<a href="{u}"{" aria-current=\"page\"" if path==u or (u!="/home" and path.startswith(u+"/")) else ""}>{n}</a>' for n, u in NAV)
+def page(title, desc, path, body):
+    links = "".join(
+        f'<a href="{u}"{" aria-current=page" if path == u or (u != "/home" and path.startswith(u + "/")) else ""}>{n}</a>' for n, u in NAV)
     canon = SITE + path
     return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)} | AOMIT</title>
-<meta name="description" content="{html.escape(desc)}">
+<html lang="en" class="no-js"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{e(title)} | AOMIT</title>
+<meta name="description" content="{e(desc)}">
 <link rel="canonical" href="{canon}">
-<meta property="og:title" content="{html.escape(title)}"><meta property="og:description" content="{html.escape(desc)}">
-<meta property="og:url" content="{canon}"><meta property="og:type" content="website"><meta property="og:site_name" content="AOMIT">
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta property="og:title" content="{e(title)}"><meta property="og:description" content="{e(desc)}"><meta property="og:url" content="{canon}"><meta property="og:type" content="website"><meta property="og:site_name" content="AOMIT">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
+<script defer src="/assets/site.js"></script>
 </head><body>
 <a class="skip" href="#content">Skip to content</a>
-<header class="top"><div class="bar">
-<a class="brand" href="/home" aria-label="AOMIT home">{LOGO}<span><b>AOMIT</b><small>NO BS TO IT</small></span></a>
-<nav class="main" aria-label="Main">{navh}</nav></div></header>
-{hero or ""}
+<div class="progress" aria-hidden="true"></div>
+<header class="nav"><div class="nav-in">
+<a class="brand" href="/home" aria-label="AOMIT home">{LOGO}<span>AOMIT</span></a>
+<button class="menu-btn" aria-label="Menu" aria-expanded="false"><span></span><span></span></button>
+<nav class="links" aria-label="Main">{links}</nav></div></header>
 <main id="content">{body}</main>
-<footer class="site">
-<div class="tag">NO BS TO IT</div>
-<div><a href="https://www.buymeacoffee.com/0AK13Y" rel="noopener">Buy me a coffee</a> · <a href="https://www.linkedin.com/in/aomarquedant/" rel="noopener">LinkedIn</a> · <a href="mailto:oakley@aomit.tech">oakley@aomit.tech</a></div>
-<p>© {datetime.date.today().year} AOMIT · Advance &amp; OptiMize IT</p>
-</footer></body></html>
+<footer class="foot"><div class="foot-in">
+<div class="tagline">NO BS TO IT</div>
+<div><a href="https://www.linkedin.com/in/aomarquedant/" rel="noopener">LinkedIn</a><a href="https://www.buymeacoffee.com/0AK13Y" rel="noopener">Buy me a coffee</a><a href="mailto:oakley@aomit.tech">oakley@aomit.tech</a></div>
+<div class="copy-line">© {datetime.date.today().year} AOMIT · Advance &amp; OptiMize IT</div>
+</div></footer></body></html>
 """
 
-def card(href, kicker, title, summary, more="Read more"):
-    return f'<a class="card" href="{href}"><span class="kicker">{kicker}</span><h3>{html.escape(title)}</h3><p>{html.escape(summary)}</p><span class="more">{more} →</span></a>'
+def tile(href, m, extra="", label=None):
+    t = m["topic"]
+    return (f'<a class="tile t-{t.lower()} reveal {extra}" href="{href}" data-topic="{t.lower()}"><span class="glow"></span><span class="art"></span>'
+            f'<span class="tag">{label or t}</span><h3>{e(m.get("nav_title") or m["title"])}</h3><p>{e(m["summary"])}</p>'
+            f'<span class="meta"><span>{m["mins"]} min read</span>{ARROW}</span></a>')
+
+def podcast_tile(extra=""):
+    return (f'<a class="tile t-podcast reveal {extra}" href="{PODCAST[1]}" rel="noopener"><span class="glow"></span><span class="art"></span>'
+            f'<span class="tag">Podcast</span><h3>{e(PODCAST[0])}</h3><p>A conversation on planning advanced wireless networks, from survey to design.</p>'
+            f'<span class="meta"><span>Listen on Buzzsprout</span>{ARROW}</span></a>')
 
 def write(path, content):
-    out = DIST / path.strip("/") / "index.html" if path != "/404" else DIST / "404.html"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(content)
+    out = DIST / "404.html" if path == "/404" else DIST / path.strip("/") / "index.html"
+    out.parent.mkdir(parents=True, exist_ok=True); out.write_text(content)
+
+def article(sec, m, prev, nxt):
+    body, toc = render(m["body"])
+    toc_html = "".join(f'<a href="#{i}">{e(n)}</a>' for i, n in toc)
+    kind = "Guide" if sec == "guides" else "Blog"
+    pager = ""
+    if prev: pager += f'<a class="prev" href="/{sec}/{prev["slug"]}"><small>← Previous</small><b>{e(prev.get("nav_title") or prev["title"])}</b></a>'
+    if nxt: pager += f'<a class="next" href="/{sec}/{nxt["slug"]}"><small>Next →</small><b>{e(nxt.get("nav_title") or nxt["title"])}</b></a>'
+    return f"""
+<header class="art-hero"><span class="orb a"></span><span class="orb b"></span>
+<span class="eyebrow reveal">{kind} · {m["topic"]}</span>
+<h1 class="reveal d1">{e(m["title"])}</h1>
+<p class="reveal d2">{e(m["summary"])}</p>
+<div class="art-meta reveal d3"><span>{m["mins"]} min read</span><span>·</span><span>Oakley Marquedant</span></div>
+</header>
+<div class="art-layout">
+<article class="prose" data-article>{body}<nav class="pager" aria-label="More">{pager}</nav></article>
+{f'<aside class="toc" aria-label="On this page"><b>On this page</b>{toc_html}</aside>' if len(toc) > 1 else ''}
+</div>"""
+
+def index_page(sec, label, intro, items, extra_first=""):
+    topics = sorted({m["topic"] for m in items})
+    chips = '<button class="chip" data-topic="all" aria-pressed="true">All</button>' + "".join(
+        f'<button class="chip" data-topic="{t.lower()}" aria-pressed="false">{t}</button>' for t in topics)
+    tiles = extra_first + "".join(tile(f"/{sec}/{m['slug']}", m, f"d{i % 3}") for i, m in enumerate(items))
+    return f"""
+<header class="page-hero"><h1 class="reveal"><span class="grad">{label}.</span></h1><p class="reveal d1">{intro}</p>
+<div class="filters reveal d2" role="group" aria-label="Filter by topic">{chips}</div>
+<input class="search reveal d2" type="search" placeholder="Search {label.lower()}" aria-label="Search {label.lower()}">
+</header>
+<section class="block" style="padding-top:30px"><div class="wrap"><div class="grid" data-filter-grid>{tiles}</div>
+<p class="empty">Nothing matches that yet.</p></div></section>"""
+
+def home(blogs, guides):
+    by = {m["slug"]: m for m in blogs}
+    featured = [podcast_tile()] + [tile(f"/blogs/{s}", by[s]) for s in
+        ("migration-to-6ghz", "Evolving-into-a-Proactive-NOC", "wifi-6e-advancement", "enterprise-wireless-security-concerns", "the-art-of-wireless-design", "networking-as-a-career")]
+    statement = "Real-world networking, written by an engineer who deploys it. Wireless, security and operations, explained plainly. No hype. No filler. No BS to IT."
+    words = " ".join(f'<span class="w">{e(w)}</span>' for w in statement.split())
+    gtiles = "".join(tile(f"/guides/{m['slug']}", m, f"d{i % 3}", "Guide") for i, m in enumerate(guides[:3]))
+    return f"""
+<section class="hero"><span class="orb a"></span><span class="orb b"></span><span class="orb c"></span>
+<div class="hero-inner">
+<span class="eyebrow reveal">Welcome to AOMIT</span>
+<h1 class="display reveal d1">Advance &amp; <span class="grad">OptiMize</span> IT.</h1>
+<p class="sub reveal d2">Enterprise wireless, network security and operations, explained by someone who builds it.</p>
+<div class="btns reveal d3"><a class="btn primary" href="/blogs">Read the blog</a><a class="btn ghost" href="/guides">Browse guides ›</a></div>
+</div><span class="cue" aria-hidden="true"></span></section>
+
+<section class="block"><p class="statement">{words}</p></section>
+
+<section class="block tint" style="padding-left:0;padding-right:0">
+<div data-rail>
+<div class="rail-head"><div><h2 class="headline reveal">Latest thinking.</h2><p class="lede reveal d1">Articles and a podcast on where enterprise networking is going.</p></div>
+<div class="rail-ctrl"><button type="button" aria-label="Previous">‹</button><button type="button" aria-label="Next">›</button></div></div>
+<div class="rail">{"".join(featured)}</div></div></section>
+
+<section class="block dark"><div class="wrap center">
+<h2 class="headline reveal">Built from the field.</h2>
+<p class="lede muted reveal d1">Everything here comes from real deployments, upgrades and troubleshooting, not vendor slideware.</p>
+<div class="stats">
+<div class="stat reveal"><b data-count="{len(blogs)}">{len(blogs)}</b><span>in-depth articles</span></div>
+<div class="stat reveal d1"><b data-count="{len(guides)}">{len(guides)}</b><span>step-by-step guides</span></div>
+<div class="stat reveal d2"><b>2.4 · 5 · 6</b><span>GHz bands covered</span></div>
+</div></div></section>
+
+<section class="block"><div class="wrap">
+<h2 class="headline reveal">Guides that just work.</h2>
+<p class="lede reveal d1" style="margin-bottom:44px">Copy-ready configs and upgrade runbooks for FortiGate, Palo Alto and enterprise RF.</p>
+<div class="grid">{gtiles}</div>
+<p class="reveal" style="margin-top:34px"><a class="btn ghost" href="/guides">See all guides ›</a></p>
+</div></section>
+
+<section class="block tint"><div class="wrap split">
+<div><h2 class="headline reveal">Need a hand?</h2>
+<p class="lede reveal d1">Network design, wireless and security consulting, tailored to what your business actually needs.</p>
+<div class="btns reveal d2" style="justify-content:flex-start"><a class="btn primary" href="/it-consulting">IT consulting</a><a class="btn ghost" href="mailto:oakley@aomit.tech">Email me ›</a></div></div>
+<div class="panel reveal d2"><ol><li>Align infrastructure with business goals</li><li>Design and optimize secure networks</li><li>Deliver reliable, high-performance wireless</li></ol></div>
+</div></section>"""
+
+def simple(m):
+    body, _ = render(m["body"])
+    return f"""<header class="page-hero"><h1 class="reveal"><span class="grad">{e(m["title"])}.</span></h1><p class="reveal d1">{e(m["summary"])}</p></header>
+<div class="simple"><article class="prose reveal d2">{body}</article></div>"""
+
+def consulting():
+    cards = [("Strategy", "strategy", "Align IT infrastructure with business goals for scalability and success."),
+             ("Networking", "security", "Design, implement and optimize robust, secure networks tailored to your needs."),
+             ("Wireless", "wireless", "Reliable, high-performance wireless that supports your operations seamlessly.")]
+    t = "".join(f'<div class="tile t-{c} reveal d{i}"><span class="glow"></span><span class="art"></span><span class="tag">{n}</span><p style="margin-top:14px;font-size:19px;color:var(--ink)">{d}</p></div>'
+                for i, (n, c, d) in enumerate(cards))
+    return f"""<header class="page-hero"><h1 class="reveal"><span class="grad">IT Consulting.</span></h1>
+<p class="reveal d1">Need help or have questions? Let's build something that works.</p></header>
+<section class="block" style="padding-top:20px"><div class="wrap"><div class="grid">{t}</div>
+<div class="center" style="margin-top:70px"><h2 class="headline reveal">Let's talk.</h2>
+<div class="btns reveal d1"><a class="btn primary" href="mailto:oakley@aomit.tech">oakley@aomit.tech</a><a class="btn ghost" href="https://www.linkedin.com/in/aomarquedant/" rel="noopener">LinkedIn ›</a></div></div>
+</div></section>"""
 
 def main():
     if DIST.exists(): shutil.rmtree(DIST)
     (DIST / "assets").mkdir(parents=True)
-    (DIST / "assets/site.css").write_text(CSS.strip() + "\n")
-    (DIST / "favicon.svg").write_text(LOGO.replace('width="34" height="34" ', 'xmlns="http://www.w3.org/2000/svg" '))
-    urls = []
-    sections = {"blogs": ("Blog", "Blogs", "Field notes on wireless, security and running networks."),
-                "guides": ("Guide", "Guides", "Step-by-step configuration and upgrade guides.")}
-    items = {}
-    for sec in sections:
-        items[sec] = sorted((load(p) for p in (SRC / sec).glob("*.md")), key=lambda m: m["order"])
-        kick, label, intro = sections[sec]
-        for m in items[sec]:
+    for f in ASSETS.iterdir(): shutil.copy(f, DIST / "assets" / f.name)
+    (DIST / "favicon.svg").write_text(LOGO.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '))
+    urls = ["/home"]
+    secs = {"blogs": ("Blogs", "Field notes on wireless, security and running modern networks."),
+            "guides": ("Guides", "Step-by-step configuration and upgrade runbooks.")}
+    items = {s: sorted((load(p) for p in (SRC / s).glob("*.md")), key=lambda m: m["order"]) for s in secs}
+    for sec, (label, intro) in secs.items():
+        lst = items[sec]
+        for i, m in enumerate(lst):
             path = f"/{sec}/{m['slug']}"
-            body = (f'<div class="page-head"><span class="kicker">{kick}</span><h1>{html.escape(m["title"])}</h1><p>{html.escape(m["summary"])}</p></div>'
-                    f'<article class="prose">{md(m["body"])}<a class="back" href="/{sec}">← All {label.lower()}</a></article>')
-            write(path, page(m["title"], m["summary"], path, body)); urls.append(path)
-        cards = "".join(card(f"/{sec}/{m['slug']}", kick, m.get("nav_title") or m["title"], m["summary"]) for m in items[sec])
-        write(f"/{sec}", page(label, intro, f"/{sec}", f'<div class="page-head"><h1>{label}</h1><p>{intro}</p></div><div class="grid">{cards}</div>')); urls.append(f"/{sec}")
+            write(path, page(m["title"], m["summary"], path,
+                             article(sec, m, lst[i - 1] if i else None, lst[i + 1] if i + 1 < len(lst) else None)))
+            urls.append(path)
+        write(f"/{sec}", page(label, intro, f"/{sec}", index_page(sec, label, intro, lst, podcast_tile() if sec == "blogs" else "")))
+        urls.append(f"/{sec}")
     for p in (SRC / "pages").glob("*.md"):
         m = load(p); path = f"/{m['slug']}"
-        body = f'<div class="page-head"><h1>{html.escape(m["title"])}</h1></div><article class="prose">{md(m["body"])}</article>'
-        write(path, page(m["title"], m["summary"], path, body)); urls.append(path)
-    blogs = {m["slug"]: m for m in items["blogs"]}
-    recent = [card(PODCAST[1], "Podcast", PODCAST[0], "A conversation on planning advanced wireless networks.", "Listen")]
-    for s in ("migration-to-6ghz", "Evolving-into-a-Proactive-NOC"):
-        m = blogs[s]; recent.append(card(f"/blogs/{s}", "Blog", m["title"], m["summary"]))
-    guides = "".join(card(f"/guides/{m['slug']}", "Guide", m["title"], m["summary"]) for m in items["guides"][:3])
-    hero = '<section class="hero"><h1>Welcome to AOMIT</h1><div class="rule"></div><p>Advance &amp; OptiMize IT</p></section>'
-    home = (f'<h2 class="section">Recent articles</h2><div class="grid">{"".join(recent)}</div>'
-            f'<h2 class="section">Guides</h2><div class="grid">{guides}</div>'
-            f'<p style="margin-top:32px"><a class="cta" href="/it-consulting">Need help? IT consulting</a></p>')
-    write("/home", page("Home", "AOMIT: practical writing on enterprise wireless, network security and IT operations. No BS to IT.", "/home", home, hero)); urls.insert(0, "/home")
-    write("/404", page("Page not found", "Page not found", "/404", '<div class="page-head"><h1>Page not found</h1><p>That page moved or never existed. Try the <a href="/home">home page</a>, <a href="/blogs">blogs</a> or <a href="/guides">guides</a>.</p></div>'))
+        write(path, page(m["title"], m["summary"], path, consulting() if m["slug"] == "it-consulting" else simple(m)))
+        urls.append(path)
+    write("/home", page("Home", "AOMIT: practical writing on enterprise wireless, network security and IT operations. No BS to IT.", "/home", home(items["blogs"], items["guides"])))
+    write("/404", page("Page not found", "Page not found", "/404",
+        '<header class="page-hero" style="min-height:70vh"><h1><span class="grad">Lost signal.</span></h1><p>That page moved or never existed.</p><div class="btns"><a class="btn primary" href="/home">Go home</a><a class="btn ghost" href="/blogs">Read the blog ›</a></div></header>'))
     (DIST / "_redirects").write_text("/ /home 301\n/index.html /home 301\n")
-    (DIST / "_headers").write_text("/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n/assets/*\n  Cache-Control: public, max-age=86400\n")
+    (DIST / "_headers").write_text("/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n/assets/*\n  Cache-Control: public, max-age=3600\n")
     today = datetime.date.today().isoformat()
     (DIST / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(f"  <url><loc>{SITE}{u}</loc><lastmod>{today}</lastmod></url>\n" for u in urls) + "</urlset>\n")
     (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE}/sitemap.xml\n")
