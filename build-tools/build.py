@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build the AOMIT static site from content/*.md into dist/ (Cloudflare static assets)."""
-import html, pathlib, re, shutil, sys, datetime, math
+import html, pathlib, re, shutil, sys, datetime, math, hashlib
 import markdown
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
@@ -18,6 +18,7 @@ TOPICS = {  # slug -> topic (drives colour, filter chips)
     "palo-alto-software-upgrade-ha": "Security",
 }
 e = html.escape
+VER = hashlib.sha1(b"".join(f.read_bytes() for f in sorted((pathlib.Path(__file__).parent / "assets").iterdir()))).hexdigest()[:10]
 
 def load(path):
     m = re.match(r"^---\n(.*?)\n---\n(.*)$", path.read_text(), re.S)
@@ -37,7 +38,7 @@ def render(text):
     out = md.convert(text)
     return out, [(t["id"], t["name"]) for t in md.toc_tokens]
 
-LOGO = """<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff453a"/><stop offset=".5" stop-color="#ff9f0a"/><stop offset="1" stop-color="#bf5af2"/></linearGradient></defs><circle cx="32" cy="32" r="30" fill="url(#lg)"/><path d="M14 34 50 16 38 50 31 37Z" fill="#fff"/></svg>"""
+LOGO = """<svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff453a"/><stop offset=".5" stop-color="#ff9f0a"/><stop offset="1" stop-color="#bf5af2"/></linearGradient></defs><circle cx="32" cy="32" r="30" fill="url(#lg)"/><path d="M14 34 50 16 38 50 31 37Z" fill="#fff"/></svg>"""
 ARROW = '<span class="go" aria-hidden="true">→</span>'
 
 def page(title, desc, path, body):
@@ -53,8 +54,8 @@ def page(title, desc, path, body):
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta property="og:title" content="{e(title)}"><meta property="og:description" content="{e(desc)}"><meta property="og:url" content="{canon}"><meta property="og:type" content="website"><meta property="og:site_name" content="AOMIT">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/site.css">
-<script defer src="/assets/site.js"></script>
+<link rel="stylesheet" href="/assets/site.css?v={VER}">
+<script defer src="/assets/site.js?v={VER}"></script>
 </head><body>
 <a class="skip" href="#content">Skip to content</a>
 <div class="progress" aria-hidden="true"></div>
@@ -208,7 +209,7 @@ def main():
     write("/404", page("Page not found", "Page not found", "/404",
         '<header class="page-hero" style="min-height:70vh"><h1><span class="grad">Lost signal.</span></h1><p>That page moved or never existed.</p><div class="btns"><a class="btn primary" href="/home">Go home</a><a class="btn ghost" href="/blogs">Read the blog ›</a></div></header>'))
     (DIST / "_redirects").write_text("/ /home 301\n/index.html /home 301\n")
-    (DIST / "_headers").write_text("/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n/assets/*\n  Cache-Control: public, max-age=3600\n")
+    (DIST / "_headers").write_text("/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n")
     today = datetime.date.today().isoformat()
     (DIST / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(f"  <url><loc>{SITE}{u}</loc><lastmod>{today}</lastmod></url>\n" for u in urls) + "</urlset>\n")
     (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE}/sitemap.xml\n")
