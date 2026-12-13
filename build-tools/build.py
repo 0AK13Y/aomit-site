@@ -44,7 +44,7 @@ def render(text):
     walk(md.toc_tokens)
     return out, flat
 
-LOGO = """<svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff453a"/><stop offset=".5" stop-color="#ff9f0a"/><stop offset="1" stop-color="#bf5af2"/></linearGradient></defs><circle cx="32" cy="32" r="30" fill="url(#lg)"/><path d="M14 34 50 16 38 50 31 37Z" fill="#fff"/></svg>"""
+LOGO = f'<img src="/assets/logo-mark.png?v={VER}" width="26" height="26" alt="">'
 ARROW = '<span class="go" aria-hidden="true">→</span>'
 
 def page(title, desc, path, body):
@@ -59,7 +59,7 @@ def page(title, desc, path, body):
 <link rel="canonical" href="{canon}">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta property="og:title" content="{e(title)}"><meta property="og:description" content="{e(desc)}"><meta property="og:url" content="{canon}"><meta property="og:type" content="website"><meta property="og:site_name" content="AOMIT">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon.png?v={VER}" type="image/png"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v={VER}"><meta property="og:image" content="https://www.aomit.tech/assets/logo-full.png">
 <link rel="stylesheet" href="/assets/site.css?v={VER}">
 <script defer src="/assets/site.js?v={VER}"></script>
 </head><body>
@@ -71,7 +71,7 @@ def page(title, desc, path, body):
 <nav class="links" aria-label="Main">{links}</nav></div></header>
 <main id="content">{body}</main>
 <footer class="foot"><div class="foot-in">
-<div class="tagline">NO BS TO IT</div>
+<picture class="foot-logo"><source srcset="/assets/logo-full-dark.png?v={VER}" media="(prefers-color-scheme: dark)"><img src="/assets/logo-full.png?v={VER}" width="911" height="227" alt="AOMIT: No BS to it"></picture>
 <div><a href="https://www.linkedin.com/in/aomarquedant/" rel="noopener">LinkedIn</a><a href="https://www.buymeacoffee.com/0AK13Y" rel="noopener">Buy me a coffee</a><a href="mailto:oakley@aomit.tech">oakley@aomit.tech</a></div>
 <div class="copy-line">© {datetime.date.today().year} AOMIT · Advance &amp; OptiMize IT</div>
 </div></footer></body></html>
@@ -134,7 +134,7 @@ def home(blogs, guides):
     return f"""
 <section class="hero"><span class="orb a"></span><span class="orb b"></span><span class="orb c"></span>
 <div class="hero-inner">
-<span class="eyebrow reveal">Welcome to AOMIT</span>
+<picture class="hero-logo reveal"><source srcset="/assets/logo-full-dark.png?v={VER}" media="(prefers-color-scheme: dark)"><img src="/assets/logo-full.png?v={VER}" width="911" height="227" alt="AOMIT: No BS to it"></picture>
 <h1 class="display reveal d1">Advance &amp; <span class="grad">OptiMize</span> IT.</h1>
 <p class="sub reveal d2">Enterprise wireless, network security and operations, explained by someone who builds it.</p>
 <div class="btns reveal d3"><a class="btn primary" href="/blogs">Read the blog</a><a class="btn ghost" href="/guides">Browse guides ›</a></div>
@@ -193,7 +193,6 @@ def main():
     if DIST.exists(): shutil.rmtree(DIST)
     (DIST / "assets").mkdir(parents=True)
     for f in ASSETS.iterdir(): shutil.copy(f, DIST / "assets" / f.name)
-    (DIST / "favicon.svg").write_text(LOGO.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '))
     urls = ["/home"]
     secs = {"blogs": ("Blogs", "Field notes on wireless, security and running modern networks."),
             "guides": ("Guides", "Step-by-step configuration and upgrade runbooks.")}
