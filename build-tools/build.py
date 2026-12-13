@@ -36,7 +36,13 @@ def load(path):
 def render(text):
     md = markdown.Markdown(extensions=["tables", "fenced_code", "toc", "sane_lists"])
     out = md.convert(text)
-    return out, [(t["id"], t["name"]) for t in md.toc_tokens]
+    flat = []
+    def walk(ts):
+        for t in ts:
+            if t["level"] <= 3: flat.append((t["id"], t["name"]))
+            walk(t.get("children", []))
+    walk(md.toc_tokens)
+    return out, flat
 
 LOGO = """<svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff453a"/><stop offset=".5" stop-color="#ff9f0a"/><stop offset="1" stop-color="#bf5af2"/></linearGradient></defs><circle cx="32" cy="32" r="30" fill="url(#lg)"/><path d="M14 34 50 16 38 50 31 37Z" fill="#fff"/></svg>"""
 ARROW = '<span class="go" aria-hidden="true">→</span>'
